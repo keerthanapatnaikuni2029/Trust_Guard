@@ -16,6 +16,7 @@ FEATURES
 9. Interactive security dashboard
 10. Session expiration, logout and revocation
 11. Database-backed audit logs.
+    
 TECHNOLOGY STACK:
 - Python
 - Flask
