@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TrustGuard | Zero Trust Security Lab</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+{% macro token() %}<input type="hidden" name="csrf" value="{{ csrf }}">{% endmacro %}
+{% macro status(text) %}<span class="badge {{ 'good' if text in ['PERMIT','Active','Compliant'] else 'bad' if text in ['DENY','Revoked or expired','Unknown','Non-compliant'] else 'warn' if text == 'STEP_UP' else 'neutral' }}">{{ text.replace('STEP_UP','Step-up') }}</span>{% endmacro %}
+{% macro login_form() %}
+<form action="{{ url_for('login') }}" method="post" class="form">
+  {{ token() }}
+  <label>Username <input name="username" type="text" required autocomplete="username" maxlength="24"></label>
+  <label>Password <input name="password" type="password" required autocomplete="current-password" maxlength="128"></label>
+  <button class="primary">Sign in</button>
+  <small>Use your own local test account, not a real university or personal password.</small>
+</form>
+{% endmacro %}
+{% macro register_form() %}
+<form action="{{ url_for('setup' if setup_needed else 'register') }}" method="post" class="form">
+  {{ token() }}
+  <label>Username <input name="username" required minlength="3" maxlength="24" pattern="[A-Za-z0-9_]+" autocomplete="username"></label>
+  <label>Password <input name="password" type="password" required minlength="12" maxlength="128" autocomplete="new-password" placeholder="Choose at least 12 characters"></label>
+  <button class="primary">{{ 'Create local administrator' if setup_needed else 'Create student account' }}</button>
+  <small>{{ 'First-time setup is available once on this local machine.' if setup_needed else 'Registration gives Student permissions only. The administrator can assign Researcher access.' }} Passwords are stored as secure hashes.</small>
+</form>
+{% endmacro %}
+{% macro context_form(p) %}
+<form action="{{ url_for('context') }}" method="post" class="form">
+  {{ token() }}<input type="hidden" name="page" value="{{ p }}">
+  <label>Device posture
+    <select name="device">{% for device in devices %}<option {% if lab.device == device %}selected{% endif %}>{{ device }}</option>{% endfor %}</select>
+  </label>
+  <label>Network category
+    <select name="network">{% for network in networks %}<option {% if lab.network == network %}selected{% endif %}>{{ network }}</option>{% endfor %}</select>
+  </label>
+  <label>Base risk score (0–100)<input type="number" min="0" max="100" name="risk" value="{{ lab.risk }}" required></label>
+  <button class="primary" {% if not active %}disabled{% endif %}>Save context</button>
+  <small>Changing context clears previous simulated verification.</small>
+</form>
+{% endmacro %}
+{% macro log_table(rows) %}
+<div class="table-wrap"><table>
+<thead><tr><th>Time (UTC)</th><th>User / role</th><th>Resource / Event</th><th>Decision</th><th>Reason</th></tr></thead>
+<tbody>{% for log in rows %}{% if (filter == 'All' or log.decision == filter) and (not search or search in (log.resource ~ ' ' ~ log.username ~ ' ' ~ log.role ~ ' ' ~ log.reason)|lower) %}
+<tr><td>{{ log.time }}</td><td>{{ log.username }} · {{ log.role }}</td><td>{{ log.resource }}</td><td>{{ status(log.decision) }}</td><td>{{ log.reason }}</td></tr>
+{% endif %}{% else %}<tr><td colspan="5" class="empty">No security events yet.</td></tr>{% endfor %}</tbody>
+</table></div>
+{% endmacro %}
+<aside class="sidebar">
+  <div class="brand"><span class="brand-icon">✓</span><div><b>TrustGuard</b><small>ZERO TRUST LAB</small></div></div>
+  <div class="workspace"><strong>Campus Security</strong><small>Skillentrix internship project</small></div>
+  <nav>
+    {% for id,label,icon in [('overview','Overview','◉'),('access','Access lab','🔑'),('resources','Resources','▤'),('policies','Policies','⚙'),('accounts','Accounts','♙'),('sessions','Sessions & devices','▣'),('logs','Audit logs','≡'),('guide','Project guide','?')] %}
+    <a class="{{ 'selected' if page == id }}" href="{{ url_for('index', page=id) }}"><span class="navicon">{{ icon }}</span>{{ label }}</a>
+    {% endfor %}
+  </nav>
+  <div class="sidebar-note">Educational lab<br><small>Local test accounts and simulated security signals. No real campus data.</small></div>
+</aside>
+<main>
+<header class="topbar"><span>Workspace / <b>{{ page|capitalize }}</b></span><div class="identity">{{ status('Active' if active else 'Revoked or expired') if lab.role != 'Guest' else status('Guest') }} <strong>{{ lab.username }} · {{ lab.role }}</strong> <a href="{{ url_for('index',page='sessions') }}">{{ "Account" if active else "Sign in" }}</a></div></header>
+<div class="content">
+{% with messages = get_flashed_messages(with_categories=true) %}
+{% for category,message in messages %}<div class="notice {{ category }}" role="status">{{ message }}</div>{% endfor %}
+{% endwith %}
+{% if page == 'overview' %}
+<div class="heading"><div><h1>Security overview</h1><p>Monitor access decisions and identity posture.</p></div><a class="button primary" href="{{ url_for('index',page='access') }}">Run access check</a></div>
+<div class="hero"><div><div class="eyebrow">ZERO TRUST NETWORK ACCESS</div><h2>Never trust.<br>Always verify.</h2><p>Every protected request is evaluated against the current security policy.</p><a class="button light" href="{{ url_for('index',page='access') }}">Open authorization lab</a></div><div class="hero-symbol" aria-hidden="true"><span>✓</span></div></div>
+{% if not active %}
+<div class="notice warn"><strong>{{ 'First-time setup required.' if setup_needed else 'Sign in to begin.' }}</strong> <a href="{{ url_for('index',page='sessions') }}">{{ 'Create your local administrator' if setup_needed else 'Open registration and login' }}</a></div>
+{% endif %}
+<div class="stats">
+{% for name,value,subtitle,cls in [('Requests',counts.values()|sum,'All access checks','neutral'),('Permitted',counts.PERMIT,'Conditions satisfied','good'),('Denied',counts.DENY,'Access blocked','bad'),('Step-up',counts.STEP_UP,'Verification required','warn')] %}
+<div class="panel stat"><span class="mini {{ cls }}">{{ name }}</span><b>{{ value }}</b><small>{{ subtitle }}</small></div>
+{% endfor %}
+</div>
+<div class="two">
+<section class="panel"><h3>Access decisions</h3><p>Latest totals from the audit database.</p>
+{% set total=counts.values()|sum %}
+{% for name,value,cls in [('Permitted',counts.PERMIT,'good'),('Denied',counts.DENY,'bad'),('Step-up',counts.STEP_UP,'warn')] %}
+<div class="bar-row"><span>{{ name }}</span><div class="track"><i class="{{ cls }}" style="width:{{ value / total * 100 if total else 0 }}%"></i></div><b>{{ value }}</b></div>
+{% endfor %}
+</section>
+<section class="panel"><h3>Current identity posture</h3><div class="details"><span>Role</span><b>{{ lab.role }}</b><span>Device</span>{{ status(lab.device) }}<span>Network</span><b>{{ lab.network }}</b><span>Effective risk</span><b>{{ risk }}/100</b><span>Step-up verified</span><b>{{ 'Yes (simulated)' if lab.mfa else 'No' }}</b></div><a class="text-link" href="{{ url_for('index',page='sessions') }}">Manage session and context</a></section>
+</div>
+{% if not active %}<section class="panel"><h3>{{ 'First-time administrator setup' if setup_needed else 'Sign in to your account' }}</h3>{{ register_form() if setup_needed else login_form() }}</section>{% endif %}
+<section class="panel"><div class="heading compact"><div><h3>Recent security activity</h3><p>Server-recorded decisions and configuration changes.</p></div><a class="button secondary" href="{{ url_for('index',page='logs') }}">View audit logs</a></div>{{ log_table(logs[:5]) }}</section>
+
+{% elif page == 'access' %}
+<div class="heading"><div><h1>Authorization lab</h1><p>Configure a request and inspect the policy decision.</p></div></div>
+{% if not active %}<div class="notice warn">An active authenticated session is required for access. You can test a denial now or <a href="{{ url_for('index',page='sessions') }}">sign in</a>.</div>{% endif %}
+<div class="two">
+<section class="panel"><h3>Configure request</h3><p>Identity: <b>{{ lab.username }} · {{ lab.role }}</b></p>
+<form action="{{ url_for('access') }}" method="post" class="form">{{ token() }}
+<label>Protected resource<select name="resource">{% for id,resource in resources.items() %}<option value="{{ id }}" {% if id == selected %}selected{% endif %}>{{ resource.name }}</option>{% endfor %}</select></label>
+<button class="primary">Evaluate access request</button></form>
+<form action="{{ url_for('verify') }}" method="post" class="form">{{ token() }}<button class="secondary" {% if not active %}disabled{% endif %}>{{ 'Repeat simulated verification' if lab.mfa else 'Complete simulated step-up' }}</button></form>
+<hr><h3>Simulated context</h3>{{ context_form('access') }}
+</section>
+<section class="panel"><h3>Policy decision</h3><p>Enforcement point → Decision point</p>
+{% if result %}
+<div class="decision {{ 'good' if result.outcome == 'PERMIT' else 'bad' if result.outcome == 'DENY' else 'warn' }}">
+<h2>{{ 'Access granted' if result.outcome == 'PERMIT' else 'Access denied' if result.outcome == 'DENY' else 'Step-up required' }}</h2><p>{{ result.resource }} · {{ result.reason }}</p></div>
+{% for check in result.checks %}<div class="check"><span class="{{ 'good' if check[1] else 'bad' }}">{{ '✓' if check[1] else '×' }}</span><div><b>{{ check[0] }}</b><small>{{ check[2] }}</small></div></div>{% endfor %}
+{% if result.content %}<div class="protected"><strong>Protected response</strong><p>{{ result.content }}</p></div>{% endif %}
+{% else %}<div class="waiting"><span>◇</span><h3>Ready for a request</h3><p>Every request is checked by the backend, not just the interface.</p></div>{% endif %}
+</section>
+</div>
+
+{% elif page == 'resources' %}
+<div class="heading"><div><h1>Protected resources</h1><p>Only permitted requests receive the fictional protected content.</p></div></div>
+<div class="three">{% for id,resource in resources.items() %}
+<div class="panel resource"><span class="badge neutral">{{ resource.classification }}</span><h3>{{ resource.name }}</h3><p>{{ resource.description }}</p><div class="tags">{% for role in policies[id].roles.split(',') %}{% if role %}<span>{{ role }}</span>{% endif %}{% endfor %}</div>
+<form action="{{ url_for('access') }}" method="post">{{ token() }}<input type="hidden" name="resource" value="{{ id }}"><button class="primary full">Request access</button></form></div>
+{% endfor %}</div>
+
+{% elif page == 'policies' %}
+<div class="heading"><div><h1>Authorization policies</h1><p>Default deny. Only an authorized administrator in a compliant session can modify rules.</p></div></div>
+{% if not manage %}<div class="notice warn">Policy editing is locked by the current administrator authorization checks.</div>{% endif %}
+<div class="three">{% for id,resource in resources.items() %}
+<section class="panel"><h3>{{ resource.name }}</h3><p>{{ resource.classification }}</p><form class="form" action="{{ url_for('update_policy') }}" method="post">{{ token() }}<input type="hidden" name="resource" value="{{ id }}">
+<fieldset {% if not manage %}disabled{% endif %}><legend>Allowed roles</legend>{% for role in roles %}<label class="checklabel"><input type="checkbox" name="roles" value="{{ role }}" {% if role in policies[id].roles.split(',') %}checked{% endif %}>{{ role }}</label>{% endfor %}
+<label class="checklabel"><input type="checkbox" name="mfa" {% if policies[id].mfa %}checked{% endif %}>Require simulated step-up</label><label class="checklabel"><input type="checkbox" name="enabled" {% if policies[id].enabled %}checked{% endif %}>Enabled</label></fieldset>
+<button class="primary" {% if not manage %}disabled{% endif %}>Save policy</button></form></section>
+{% endfor %}</div>
+<section class="panel"><h3>Risk thresholds</h3><form action="{{ url_for('thresholds') }}" method="post" class="form threshold">{{ token() }}<label>Step-up at <input type="number" min="0" max="99" name="step" value="{{ lab.step_at }}" {% if not manage %}disabled{% endif %}></label><label>Deny at <input type="number" min="1" max="100" name="deny" value="{{ lab.deny_at }}" {% if not manage %}disabled{% endif %}></label><button class="primary" {% if not manage %}disabled{% endif %}>Save thresholds</button></form></section>
+
+{% elif page == 'accounts' %}
+<div class="heading"><div><h1>Account management</h1><p>Administrator-controlled role assignment and session revocation.</p></div></div>
+{% if manage %}
+<section class="panel">
+<h3>Registered accounts</h3><p>Only the first local setup can create an administrator. New registrations are always Students.</p>
+<div class="table-wrap"><table><thead><tr><th>Username</th><th>Current role</th><th>Assign role</th><th>Sessions</th></tr></thead><tbody>
+{% for u in users %}
+<tr><td>{{ u.username }}</td><td>{{ u.role }}</td><td>
+{% if u.role != 'Admin' %}
+<form method="post" action="{{ url_for('assign_role') }}" class="inline-form">{{ token() }}<input type="hidden" name="user_id" value="{{ u.id }}"><select name="role" aria-label="New role"><option {% if u.role == 'Student' %}selected{% endif %}>Student</option><option {% if u.role == 'Researcher' %}selected{% endif %}>Researcher</option></select><button class="secondary">Save</button></form>
+{% else %}Initial administrator{% endif %}
+</td><td>{% if u.role != 'Admin' %}<form method="post" action="{{ url_for('revoke_user') }}">{{ token() }}<input type="hidden" name="user_id" value="{{ u.id }}"><button class="danger">Revoke sessions</button></form>{% else %}Current account{% endif %}</td></tr>
+{% endfor %}
+</tbody></table></div>
+</section>
+{% else %}
+<section class="panel"><h3>Administrator access required</h3><p>Only an authenticated, compliant administrator can manage accounts.</p><a class="button primary" href="{{ url_for('index',page='sessions') }}">Go to accounts and login</a></section>
+{% endif %}
+
+{% elif page == 'sessions' %}
+<div class="heading"><div><h1>Sessions and devices</h1><p>Register and authenticate accounts, update context, or revoke authorization.</p></div></div>
+{% if setup_needed %}
+<section class="panel"><h3>First-time administrator setup</h3><p>Choose a username and a unique local test password. The password will be hashed before being saved in SQLite.</p>{{ register_form() }}</section>
+{% else %}
+<div class="two">
+{% if not active %}
+<section class="panel"><h3>Sign in</h3>{{ login_form() }}</section>
+<section class="panel"><h3>Register an account</h3><p>New users are assigned Student access by default.</p>{{ register_form() }}</section>
+{% else %}
+<section class="panel"><h3>Current account</h3>
+<div class="details"><span>Username</span><b>{{ lab.username }}</b><span>Role</span><b>{{ lab.role }}</b><span>Session</span>{{ status('Active') }}</div>
+<div class="form"><form action="{{ url_for('logout') }}" method="post">{{ token() }}<button class="secondary full">Sign out</button></form>
+<form action="{{ url_for('revoke') }}" method="post">{{ token() }}<button class="danger full">Revoke current session</button></form></div>
+<p class="hint">Sessions expire after 30 minutes. Signing out or revoking blocks subsequent requests, even with the old token.</p>
+</section>
+<section class="panel"><h3>Device and network</h3><p>Effective risk: <b>{{ risk }}/100</b></p>{{ context_form('sessions') }}</section>
+{% endif %}
+</div>
+{% endif %}
+
+{% elif page == 'logs' %}
+<div class="heading"><div><h1>Security audit logs</h1><p>Inspect authorization decisions and lab events.</p></div>{% if active and (lab.role != 'Admin' or manage) %}<a class="button primary" href="{{ url_for('export') }}">Export JSON</a>{% endif %}</div>
+{% if not active %}<div class="notice warn">Sign in to inspect your audit history.</div>{% elif lab.role == 'Admin' and not manage %}<div class="notice warn">Administrator context checks currently prevent viewing all logs.</div>{% else %}
+<section class="panel"><form method="get" class="filters"><input type="hidden" name="page" value="logs"><input name="q" value="{{ search }}" placeholder="Search activity" aria-label="Search audit activity"><select name="filter" aria-label="Decision filter">{% for value in ['All','PERMIT','DENY','STEP_UP','INFO'] %}<option {% if filter == value %}selected{% endif %}>{{ value }}</option>{% endfor %}</select><button class="secondary">Filter</button></form>{{ log_table(logs) }}</section>{% endif %}
+
+{% else %}
+<div class="heading"><div><h1>Project guide</h1><p>Zero Trust Network Access and Continuous Authorization</p></div></div>
+<section class="panel"><h3>How the system works</h3><div class="architecture"><span>Hashed login and session</span><span>API / PEP</span><span>Policy / PDP</span><span>Protected resource</span><span>Audit log</span></div><p>The Flask access route enforces every protected request. The policy decision function evaluates the session, roles, device, risk and verification state. SQLite records the resulting decisions.</p></section>
+<section class="panel"><h3>Try the demonstration</h3><ol class="guide"><li>Create the local administrator, sign out, and register a separate Student test account. Sign back in as Admin to assign Researcher, then sign in as that user.</li><li>Request Research repository and observe the step-up requirement.</li><li>Complete simulated verification and request it again.</li><li>Change device posture to Unknown and repeat the same request to see denial.</li><li>Restore compliance, revoke the session, and recheck access.</li><li>Sign in as Admin to modify rules and view the recorded events.</li></ol></section>
+<section class="panel"><h3>Scope and limitations</h3><p>TrustGuard is a Skillentrix internship learning prototype. Account registration and hashed-password authentication are implemented. MFA and device/network telemetry remain simulated. Resources are fictional. This local prototype is not production-ready.</p></section>
+{% endif %}
+</div>
+<footer>TrustGuard · Skillentrix internship project <span>Never trust, always verify.</span></footer>
+</main>
+</body>
+</html>
