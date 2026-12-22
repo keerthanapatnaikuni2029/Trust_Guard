@@ -1,5 +1,5 @@
 INTRODUCTION:
-Zero Trust Project is an interactive cybersecurity prototype developed during my internship at Skillentrix. It demonstrates how Zero Trust principles can protect resources by continuously evaluating user identity, permissions, device compliance, network context and session risk.
+ Trust Guard is an interactive cybersecurity prototype developed during my internship at Skillentrix. It demonstrates how Zero Trust principles can protect resources by continuously evaluating user identity, permissions, device compliance, network context and session risk.
 
 PROBLEM STATEMENT:
 Traditional access-control systems may authorize a user at login without sufficiently re-evaluating subsequent requests. This project demonstrates a context-aware approach in which a protected resource is delivered only when the current request satisfies its authorization policy.
